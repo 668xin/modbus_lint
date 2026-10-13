@@ -1,5 +1,6 @@
 import {
   "668xin/modbus_lint",
+  "moonbitlang/core/abort",
   "moonbitlang/core/env",
   "moonbitlang/core/math",
 }

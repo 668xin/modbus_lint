@@ -47,3 +47,11 @@ test "blackbox: 不同类型区域互不干扰" {
 test "blackbox: 解析失败返回 Err" {
   assert_eq(@modbus_lint.parse_device("x 40001 notatype R") is Ok(_), false)
 }
+
+///|
+test "blackbox: 超大地址不再回绕为合法地址" {
+  // 4295007297 = 2^32 + 40001，旧实现会回绕成 40001 并判为合法。
+  assert_eq(@modbus_lint.parse_device("a 4295007297 int16 R") is Ok(_), false)
+  // 4294967297 = 2^32 + 1，旧实现会回绕成 1（coils 区）并判为合法。
+  assert_eq(@modbus_lint.parse_device("a 4294967297 int16 R") is Ok(_), false)
+}
