@@ -353,12 +353,14 @@ test "swapping byte or word order changes the encoded payload" {
 // ---------------------------------------------------------------------------
 // Floating point.
 //
-// MoonBit does not expose a Double <-> Int64 bit-cast primitive, so these
-// functions build and tear down the IEEE-754 pattern with plain arithmetic:
-//   - encode: normalise the magnitude into [1, 2), then scale the mantissa
-//     into a 52/23-bit integer (via the exact `Double.to_int64()` truncation).
-//   - decode: rebuild the value as `(2^52 | mant) * 2^(E - 1075)`, which is an
-//     exact integer-times-power-of-two that reproduces the original double.
+// float64 is exact: the value's IEEE-754 bit pattern is reinterpreted directly
+// (double_bits / double_from_bits), so normal, subnormal, ±0, ±Inf and NaN all
+// round-trip bit-for-bit.
+//
+// float32 turns a double into single precision with the backend's IEEE-754
+// round-to-nearest, ties-to-even demotion, then reads the resulting 32-bit
+// pattern. That reproduces correct rounding at midpoints and at the
+// normal/subnormal and overflow boundaries.
 //
 // The APIs use a fixed big-endian word order (most-significant word first).
 // Per-word byte order is supported through the *bytes helpers, reusing
@@ -411,24 +413,43 @@ pub fn float64_from_words(w0 : Int, w1 : Int, w2 : Int, w3 : Int) -> Double {
 }
 
 ///|
-/// The eight bytes (in wire order for `byteOrder`) of a double value, walking
-/// four words from the most-significant word first.
-pub fn float64_bytes(v : Double, byteOrder : ByteOrder) -> Array[Int] {
+/// The eight bytes (in wire order) of a double value, honouring both byte order
+/// and word order. The four words are laid out most-significant word first under
+/// `HighWordLowAddress`, and the whole sequence is reversed under
+/// `LowWordLowAddress`.
+pub fn float64_bytes(
+  v : Double,
+  byteOrder : ByteOrder,
+  wordOrder : WordOrder,
+) -> Array[Int] {
   let (w0, w1, w2, w3) = float64_words(v)
-  let (h0, l0) = uint16_to_bytes(w0, byteOrder)
-  let (h1, l1) = uint16_to_bytes(w1, byteOrder)
-  let (h2, l2) = uint16_to_bytes(w2, byteOrder)
-  let (h3, l3) = uint16_to_bytes(w3, byteOrder)
+  let (a, b, c, d) = match wordOrder {
+    HighWordLowAddress => (w0, w1, w2, w3)
+    LowWordLowAddress => (w3, w2, w1, w0)
+  }
+  let (h0, l0) = uint16_to_bytes(a, byteOrder)
+  let (h1, l1) = uint16_to_bytes(b, byteOrder)
+  let (h2, l2) = uint16_to_bytes(c, byteOrder)
+  let (h3, l3) = uint16_to_bytes(d, byteOrder)
   [h0, l0, h1, l1, h2, l2, h3, l3]
 }
 
 ///|
-/// Rebuild a double value from eight bytes produced by `float64_bytes`.
-pub fn float64_from_bytes(bytes : Array[Int], byteOrder : ByteOrder) -> Double {
-  let w0 = bytes_to_uint16(bytes[0] & 0xFF, bytes[1] & 0xFF, byteOrder)
-  let w1 = bytes_to_uint16(bytes[2] & 0xFF, bytes[3] & 0xFF, byteOrder)
-  let w2 = bytes_to_uint16(bytes[4] & 0xFF, bytes[5] & 0xFF, byteOrder)
-  let w3 = bytes_to_uint16(bytes[6] & 0xFF, bytes[7] & 0xFF, byteOrder)
+/// Rebuild a double value from eight bytes produced by `float64_bytes`, given
+/// their byte order and word order.
+pub fn float64_from_bytes(
+  bytes : Array[Int],
+  byteOrder : ByteOrder,
+  wordOrder : WordOrder,
+) -> Double {
+  let a = bytes_to_uint16(bytes[0] & 0xFF, bytes[1] & 0xFF, byteOrder)
+  let b = bytes_to_uint16(bytes[2] & 0xFF, bytes[3] & 0xFF, byteOrder)
+  let c = bytes_to_uint16(bytes[4] & 0xFF, bytes[5] & 0xFF, byteOrder)
+  let d = bytes_to_uint16(bytes[6] & 0xFF, bytes[7] & 0xFF, byteOrder)
+  let (w0, w1, w2, w3) = match wordOrder {
+    HighWordLowAddress => (a, b, c, d)
+    LowWordLowAddress => (d, c, b, a)
+  }
   float64_from_words(w0, w1, w2, w3)
 }
 
@@ -436,48 +457,13 @@ pub fn float64_from_bytes(bytes : Array[Int], byteOrder : ByteOrder) -> Double {
 /// IEEE-754 single-precision bits for `v` (a `Double`, rounded to float32).
 fn float32_bits(v : Double) -> Int {
   if v != v {
+    // Canonical quiet NaN, kept deterministic across backends.
     return 0x7FC00000
   }
-  let neg = if v < 0.0 {
-    true
-  } else if v == 0.0 {
-    1.0 / v < 0.0
-  } else {
-    false
-  }
-  let g = v.abs()
-  if g == 0.0 {
-    return if neg { 0x80000000 } else { 0 }
-  }
-  let mut m = g
-  let mut e2 = 0
-  if m >= 2.0 {
-    while m >= 2.0 {
-      m = m * 0.5
-      e2 = e2 + 1
-    }
-  } else if m < 1.0 {
-    while m < 1.0 {
-      m = m * 2.0
-      e2 = e2 - 1
-    }
-  }
-  let exp_raw = e2 + 127
-  if exp_raw <= 0 {
-    let scaled = (g * @math.pow(2.0, 149.0) + 0.5).to_int64().to_int()
-    let mant = scaled & 0x7FFFFF
-    let sign = if neg { 0x80000000 } else { 0 }
-    return sign | mant
-  }
-  let frac = m - 1.0
-  let mut mant = (frac * 8388608.0 + 0.5).to_int64().to_int()
-  let mut ef = exp_raw
-  if mant >= 8388608 {
-    mant = 0
-    ef = ef + 1
-  }
-  let sign = if neg { 0x80000000 } else { 0 }
-  sign | ((ef << 23) & 0x7F800000) | (mant & 0x7FFFFF)
+  // Demote to single precision with IEEE-754 round-to-nearest, ties-to-even,
+  // then read the exact 32-bit pattern. This gets midpoints, overflow to
+  // infinity and the normal/subnormal boundary right by construction.
+  Float::from_double(v).reinterpret_as_int()
 }
 
 ///|
@@ -537,19 +523,38 @@ pub fn float32_from_words(hi : Int, lo : Int) -> Double {
 }
 
 ///|
-/// The four bytes (in wire order for `byteOrder`) of a single-precision value.
-pub fn float32_bytes(v : Double, byteOrder : ByteOrder) -> Array[Int] {
+/// The four bytes (in wire order) of a single-precision value, honouring both
+/// byte order and word order. The high word sits at the lower address under
+/// `HighWordLowAddress`, and the low word does under `LowWordLowAddress`.
+pub fn float32_bytes(
+  v : Double,
+  byteOrder : ByteOrder,
+  wordOrder : WordOrder,
+) -> Array[Int] {
   let (hi, lo) = float32_words(v)
-  let (b0, b1) = uint16_to_bytes(hi, byteOrder)
-  let (b2, b3) = uint16_to_bytes(lo, byteOrder)
+  let (a, b) = match wordOrder {
+    HighWordLowAddress => (hi, lo)
+    LowWordLowAddress => (lo, hi)
+  }
+  let (b0, b1) = uint16_to_bytes(a, byteOrder)
+  let (b2, b3) = uint16_to_bytes(b, byteOrder)
   [b0, b1, b2, b3]
 }
 
 ///|
-/// Rebuild a single-precision value from four bytes.
-pub fn float32_from_bytes(bytes : Array[Int], byteOrder : ByteOrder) -> Double {
-  let hi = bytes_to_uint16(bytes[0] & 0xFF, bytes[1] & 0xFF, byteOrder)
-  let lo = bytes_to_uint16(bytes[2] & 0xFF, bytes[3] & 0xFF, byteOrder)
+/// Rebuild a single-precision value from four bytes, given their byte order and
+/// word order.
+pub fn float32_from_bytes(
+  bytes : Array[Int],
+  byteOrder : ByteOrder,
+  wordOrder : WordOrder,
+) -> Double {
+  let a = bytes_to_uint16(bytes[0] & 0xFF, bytes[1] & 0xFF, byteOrder)
+  let b = bytes_to_uint16(bytes[2] & 0xFF, bytes[3] & 0xFF, byteOrder)
+  let (hi, lo) = match wordOrder {
+    HighWordLowAddress => (a, b)
+    LowWordLowAddress => (b, a)
+  }
   float32_from_words(hi, lo)
 }
 
@@ -568,17 +573,19 @@ test "float64 round trips a spread of values" {
   for v in values {
     let (w0, w1, w2, w3) = float64_words(v)
     assert_eq(float64_from_words(w0, w1, w2, w3), v)
-    let bs = float64_bytes(v, BigEndian)
-    assert_eq(float64_from_bytes(bs, BigEndian), v)
-    let ls = float64_bytes(v, LittleEndian)
-    assert_eq(float64_from_bytes(ls, LittleEndian), v)
+    for bo in [BigEndian, LittleEndian] {
+      for wo in [HighWordLowAddress, LowWordLowAddress] {
+        let bs = float64_bytes(v, bo, wo)
+        assert_eq(float64_from_bytes(bs, bo, wo), v)
+      }
+    }
   }
 }
 
 ///|
 test "float64 bytes differ under big and little endian" {
-  let be = float64_bytes(1.0, BigEndian)
-  let le = float64_bytes(1.0, LittleEndian)
+  let be = float64_bytes(1.0, BigEndian, HighWordLowAddress)
+  let le = float64_bytes(1.0, LittleEndian, HighWordLowAddress)
   assert_eq(be[0], 0x3F)
   assert_eq(be[1], 0xF0)
   // Little endian flips each word's byte order (low byte first).
@@ -587,13 +594,33 @@ test "float64 bytes differ under big and little endian" {
 }
 
 ///|
+test "float32/float64 byte order and word order round trip" {
+  // 1.5f = 0x3FC00000; with the low word at the lower address the words swap.
+  assert_eq(float32_bytes(1.5, BigEndian, HighWordLowAddress), [
+    0x3F, 0xC0, 0x00, 0x00,
+  ])
+  assert_eq(float32_bytes(1.5, BigEndian, LowWordLowAddress), [
+    0x00, 0x00, 0x3F, 0xC0,
+  ])
+  for bo in [BigEndian, LittleEndian] {
+    for wo in [HighWordLowAddress, LowWordLowAddress] {
+      assert_eq(float32_from_bytes(float32_bytes(1.5, bo, wo), bo, wo), 1.5)
+      assert_eq(
+        float64_from_bytes(float64_bytes(1234.5, bo, wo), bo, wo),
+        1234.5,
+      )
+    }
+  }
+}
+
+///|
 test "float32 round trips values that are exactly representable" {
   let values = [1.5, -0.25, 3.0, 0.0, -0.0, 1234.0, 0.5]
   for v in values {
     let (hi, lo) = float32_words(v)
     assert_eq(float32_from_words(hi, lo), v)
-    let be = float32_bytes(v, BigEndian)
-    assert_eq(float32_from_bytes(be, BigEndian), v)
+    let be = float32_bytes(v, BigEndian, HighWordLowAddress)
+    assert_eq(float32_from_bytes(be, BigEndian, HighWordLowAddress), v)
   }
 }
 
@@ -603,6 +630,38 @@ test "float32 encodes 1.5 to the expected words" {
   let (hi, lo) = float32_words(1.5)
   assert_eq(hi, 0x3FC0)
   assert_eq(lo, 0)
+}
+
+///|
+test "float32 rounds midpoints to even (IEEE-754)" {
+  // 1 + 2^-24 is exactly halfway between 1.0 and 1.0 + 2^-23; ties-to-even
+  // selects the lower (even-mantissa) neighbour.
+  let mid = 1.0 + 1.0 / 16777216.0
+  let (hi, lo) = float32_words(mid)
+  assert_eq(hi, 0x3F80)
+  assert_eq(lo, 0x0000)
+}
+
+///|
+test "float32 overflows to infinity instead of wrapping" {
+  let (hi1, lo1) = float32_words(1.0e39)
+  assert_eq(hi1, 0x7F80)
+  assert_eq(lo1, 0x0000)
+  let (hi2, lo2) = float32_words(@math.pow(2.0, 129.0))
+  assert_eq(hi2, 0x7F80)
+  assert_eq(lo2, 0x0000)
+}
+
+///|
+test "float32 promotes the subnormal/normal midpoint to the smallest normal" {
+  let smallest_normal = @math.pow(2.0, -126.0)
+  // Exactly halfway between the largest subnormal and the smallest normal;
+  // ties-to-even selects the smallest normal (even mantissa).
+  let mid = smallest_normal - smallest_normal / 16777216.0
+  let (hi, lo) = float32_words(mid)
+  assert_eq(hi, 0x0080)
+  assert_eq(lo, 0x0000)
+  assert_eq(float32_from_words(hi, lo), smallest_normal)
 }
 
 // ---------------------------------------------------------------------------

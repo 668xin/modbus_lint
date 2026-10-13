@@ -153,6 +153,58 @@ pub fn render_issues_json(issues : Array[Issue]) -> String {
 }
 
 ///|
+/// Parse a severity keyword ("error"/"warning") back into a `Severity`.
+fn severity_of(name : String) -> Result[Severity, String] {
+  if name == "error" {
+    Ok(Error)
+  } else if name == "warning" {
+    Ok(Warning)
+  } else {
+    Err("unknown severity: " + name)
+  }
+}
+
+///|
+/// Rebuild a lint finding from its JSON object form.
+fn issue_from_map(row : Map[String, Json]) -> Result[Issue, String] {
+  let line = match jint(row, "line") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let message = match jstr(row, "message") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let sev_key = match jstr(row, "severity") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let severity = match severity_of(sev_key) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  Ok({ severity, line, message, })
+}
+
+///|
+/// Parse a JSON array of lint findings (as produced by `render_issues_json`)
+/// back into `Array[Issue]`, completing the finding side of JSON I/O.
+pub fn parse_issues_json(text : String) -> Result[Array[Issue], String] {
+  let j = @json.parse(text) catch { _ => return Err("invalid JSON document") }
+  let rows : Array[Map[String, Json]] = @json.from_json(j) catch {
+    _ => return Err("top level must be a JSON array of finding objects")
+  }
+  let issues : Array[Issue] = []
+  for row in rows {
+    match issue_from_map(row) {
+      Ok(it) => issues.push(it)
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(issues)
+}
+
+///|
 /// Round-trip a `Device` through JSON.
 pub fn json_roundtrip(dev : Device) -> Result[Device, String] {
   parse_device_json(device_to_json_string(dev))
@@ -266,4 +318,36 @@ test "device json round trip preserves an empty device" {
   let dev : Device = { registers: [], }
   let back = json_roundtrip(dev).unwrap()
   assert_eq(back.registers.length(), 0)
+}
+
+///|
+test "issues json round trips through parse_issues_json" {
+  let issues = [
+    mk_issue(Error, 3, "dup name"),
+    mk_issue(Warning, 9, "gap \"x\"\\y"),
+  ]
+  let back = parse_issues_json(render_issues_json(issues)).unwrap()
+  assert_eq(back.length(), 2)
+  assert_eq(severity_name(back[0].severity), "error")
+  assert_eq(back[0].line, 3)
+  assert_eq(back[0].message, "dup name")
+  assert_eq(severity_name(back[1].severity), "warning")
+  assert_eq(back[1].line, 9)
+  assert_eq(back[1].message, "gap \"x\"\\y")
+}
+
+///|
+test "parse_issues_json rejects malformed input" {
+  assert_eq(parse_issues_json("not json") is Ok(_), false)
+  assert_eq(parse_issues_json("{}") is Ok(_), false)
+  assert_eq(
+    parse_issues_json("[{\"severity\":\"fatal\",\"line\":1,\"message\":\"x\"}]")
+    is Ok(_),
+    false,
+  )
+}
+
+///|
+test "parse_issues_json accepts an empty array" {
+  assert_eq(parse_issues_json("[]").unwrap().length(), 0)
 }

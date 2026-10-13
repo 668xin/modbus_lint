@@ -70,8 +70,9 @@ moon run cmd/main -- --gap 32 --show "coil_temp 40001 int16 R degC"
 ```
 
 Use `--help` for the full option list; `--format` accepts
-`text|json|markdown|summary`, `--gap N` overrides the gap threshold, and
-`--show` prints the point table sorted by address first.
+`text|json|markdown|summary|by_area|csv|html`, `--gap N` overrides the gap
+threshold, `--show` prints the point table sorted by address first, and
+`--word-order hi-lo|lo-hi` picks the word order for 32/64-bit values.
 
 ## Layout
 

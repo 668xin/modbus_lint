@@ -20,11 +20,11 @@
 
 - **解析器**：支持 `#` 注释、空行（容忍 CRLF）、多空格/Tab 分隔，字段序 `<name> <address> <type> <access> [unit] [jsonb]`；自动推断 Modbus 区域（coil/DI/IR/HR）。
 - **数据类型**：`bool / int16 / uint16 / int32 / uint32 / float32 / float64`，权限 `R / W / RW`。
-- **1 4 条静态规则**：重名、地址越界/重叠/间隙过大、JSONB 路径与冲突、多字对齐等等，Error 阻断交付 / Warning 提示关注。
+- **14 条静态规则**：重名、地址越界/重叠/间隙过大、JSONB 路径与冲突、多字对齐等等，Error 阻断交付 / Warning 提示关注。
 - **7 种报告**：text / json / markdown / summary / by-area / csv / html。
-- **JSON 双向 I/O**：`device_to_json_string` / `parse_device_json` / `json_roundtrip`。
+- **JSON 双向 I/O**：设备 `device_to_json_string` / `parse_device_json` / `json_roundtrip`；发现 `render_issues_json` / `parse_issues_json`。
 - **点表工具与统计**：排序、去重、筛选、按名查找、地址碰撞、字占用与利用率统计。
-- **值编码**：`ByteOrder`/`WordOrder` 双序控制，16/32/64 位整数与 IEEE-754 浮点双向映射，round-trip 精确。
+- **值编码**：`ByteOrder`/`WordOrder` 双序控制，16/32/64 位整数与 IEEE-754 浮点双向映射，float64 逐位精确、float32 按 IEEE-754 舍入。
 - **CLI**：一条命令完成校验 → 报告 → 值编码。
 
 ---
@@ -97,7 +97,7 @@ moon run cmd/main -- --help
 
 | 选项                | 作用                                                                   |
 | ------------------- | ---------------------------------------------------------------------- |
-| `--format FMT`      | 报告格式：`text`/`json`/`markdown`/`summary`/`csv`/`html`（默认 text） |
+| `--format FMT`      | 报告格式：`text`/`json`/`markdown`/`summary`/`by-area`/`csv`/`html`（默认 text） |
 | `--json`            | `--format json` 的别名                                                 |
 | `--json-in J`       | 从 JSON 文档读取点表                                                   |
 | `--gap N`           | 覆盖 16 字地址间隙阈值（规则 6）                                       |
@@ -106,7 +106,10 @@ moon run cmd/main -- --help
 | `--encode TYPE VAL` | 值编码：`int16`/`uint16`/`int32`/`uint32`/`float32`/`float64`          |
 | `--decode TYPE HEX` | 值解码：4 位 hex 字或 2 位 hex 字节                                    |
 | `--order BO`        | 字节视图字节序：`big`/`little`                                         |
+| `--word-order WO`   | 字序：`hi-lo`/`lo-hi`（int32/uint32/float32/float64）                  |
 | `--demo`            | lint 内置演示点表                                                      |
+
+存在 `Error` 级别问题（或解析失败）时，CLI 以非零状态退出，可直接用于 CI 阻断交付。
 
 ## 最小可运行示例
 
@@ -145,7 +148,7 @@ modbus_lint
 
 ## 持续集成（CI）
 
-仓库内配置了 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)），在 `push` 到 `main`/`master` 或 `pull_request` 时自动执行 **moon check（检查）→ moon test（测试）→ moon build cmd/main（构建）** 三件套，保证 108 个测试在干净环境每次提交均可复现通过。
+仓库内配置了 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)），在 `push` 到 `main`/`master` 或 `pull_request` 时自动执行 **moon check（检查）→ moon test（测试）→ moon build cmd/main（构建）** 三件套，保证 116 个测试在干净环境每次提交均可复现通过。
 
 ```yaml
 jobs:
@@ -161,7 +164,7 @@ jobs:
 
 ## 测试与质量保证
 
-- **108 个测试全通过**（`moon test --deny-warn`），覆盖：数据模型、解析器、全部 14 条校验规则（正/反向）、JSON 往返、工具与统计、各报告输出、值编码 round-trip。
+- **116 个测试全通过**（`moon test --deny-warn`），覆盖：数据模型、解析器、全部 14 条校验规则（正/反向）、JSON 往返、工具与统计、各报告输出、值编码 round-trip。
 - `moon check --deny-warn` **0 警告**。
 - 有效源码约 4000 行（已排除空行与注释），所有功能真实可用、均有测试背书，而非凑行数。
 

@@ -13,19 +13,22 @@
 //
 // Options:
 //   --json        alias for --format json
-//   --format FMT  report format: text | json | markdown | summary (default text)
+//   --format FMT  report format: text | json | markdown | summary | by_area | csv | html (default text)
 //   --gap N       override the Rule-6 max address gap threshold (words)
 //   --json-in J   read the point table from a JSON document instead of text lines
 //   --show        print the point table sorted by address before the report
 //   --encode T V  encode VALUE V of TYPE T (int16|uint16|int32|uint32|float32|float64)
 //   --decode T W  decode hex tokens: 4-digit words (MSW first) or 2-digit wire bytes
 //   --order BO    byte order for the *bytes* view: big | little (default big)
-//   --word-order WO  word order for int32/uint32: hi-lo | lo-hi (default hi-lo)
+//   --word-order WO  word order for int32/uint32/float32/float64: hi-lo | lo-hi (default hi-lo)
 //   --demo        lint the built-in demo point table
 //   --help        show this help
 //
-// The CLI depends only on moonbitlang/core (`env` + `println`), so it runs
-// anywhere MoonBit runs, without extra dependencies.
+// Exit status is non-zero when the point table has Error-level findings or fails
+// to parse, so a CI job can block delivery on it.
+//
+// The CLI depends only on moonbitlang/core (`env`, `abort` + `println`), so it
+// runs anywhere MoonBit runs, without extra dependencies.
 
 ///|
 /// Output format of the report.
@@ -34,6 +37,7 @@ enum OutputFormat {
   Json
   Markdown
   Summary
+  ByArea
   Csv
   Html
 }
@@ -191,7 +195,7 @@ fn print_usage() -> Unit {
   println("")
   println("options:")
   println(
-    "  --format FMT   报告格式: text | json | markdown | summary | csv | html（默认 text）",
+    "  --format FMT   报告格式: text | json | markdown | summary | by_area | csv | html（默认 text）",
   )
   println("  --json         --format json 的别名")
   println(
@@ -211,9 +215,12 @@ fn print_usage() -> Unit {
     "  --order BO     *字节视图*字节序: big | little（默认 big）",
   )
   println(
-    "  --word-order WO int32/uint32 字序: hi-lo | lo-hi（默认 hi-lo）",
+    "  --word-order WO int32/uint32/float32/float64 字序: hi-lo | lo-hi（默认 hi-lo）",
   )
   println("  --help         显示本帮助")
+  println(
+    "退出码: 存在 Error 级别问题（或解析失败）时以非零状态退出，便于 CI 阻断交付。",
+  )
 }
 
 ///|
@@ -225,6 +232,8 @@ fn parse_format(s : String) -> OutputFormat {
     Markdown
   } else if s == "summary" {
     Summary
+  } else if s == "by_area" || s == "by-area" {
+    ByArea
   } else if s == "csv" {
     Csv
   } else if s == "html" {
@@ -547,7 +556,7 @@ fn run_encode(
       Some(v) =>
         if ty == "float32" {
           let (hi, lo) = @modbus_lint.float32_words(v)
-          let bs = @modbus_lint.float32_bytes(v, order)
+          let bs = @modbus_lint.float32_bytes(v, order, wo)
           println("float32 = " + val)
           println(
             "  words (MSW first): 0x" + hex_word(hi) + " 0x" + hex_word(lo),
@@ -555,12 +564,14 @@ fn run_encode(
           println(
             "  bytes (" +
             @modbus_lint.byte_order_name(order) +
+            " + " +
+            woName +
             "): " +
             bytes_str(bs),
           )
         } else if ty == "float64" {
           let (w0, w1, w2, w3) = @modbus_lint.float64_words(v)
-          let bs = @modbus_lint.float64_bytes(v, order)
+          let bs = @modbus_lint.float64_bytes(v, order, wo)
           println("float64 = " + val)
           println(
             "  words (MSW first): 0x" +
@@ -575,6 +586,8 @@ fn run_encode(
           println(
             "  bytes (" +
             @modbus_lint.byte_order_name(order) +
+            " + " +
+            woName +
             "): " +
             bytes_str(bs),
           )
@@ -662,15 +675,20 @@ fn run_encode(
       let hi = parse_hex_n(tokens[0], 4)
       let lo = parse_hex_n(tokens[1], 4)
       match (hi, lo) {
-        (Some(h), Some(l)) =>
+        (Some(h), Some(l)) => {
+          let (mh, ml) = match wo {
+            HighWordLowAddress => (h, l)
+            LowWordLowAddress => (l, h)
+          }
           println(
             "float32 0x" +
             tokens[0] +
             " 0x" +
             tokens[1] +
             " = " +
-            @modbus_lint.float32_from_words(h, l).to_string(),
+            @modbus_lint.float32_from_words(mh, ml).to_string(),
           )
+        }
         _ => ()
       }
     } else if tokens.length() == 4 {
@@ -679,8 +697,10 @@ fn run_encode(
           println(
             "float32 [" +
             @modbus_lint.byte_order_name(order) +
+            " + " +
+            woName +
             "] = " +
-            @modbus_lint.float32_from_bytes(bs, order).to_string(),
+            @modbus_lint.float32_from_bytes(bs, order, wo).to_string(),
           )
         None => println("float32 bytes must be two-digit hex")
       }
@@ -696,11 +716,16 @@ fn run_encode(
       let w2 = parse_hex_n(tokens[2], 4)
       let w3 = parse_hex_n(tokens[3], 4)
       match (w0, w1, w2, w3) {
-        (Some(a), Some(b), Some(c), Some(d)) =>
+        (Some(a), Some(b), Some(c), Some(d)) => {
+          let (m0, m1, m2, m3) = match wo {
+            HighWordLowAddress => (a, b, c, d)
+            LowWordLowAddress => (d, c, b, a)
+          }
           println(
             "float64 = " +
-            @modbus_lint.float64_from_words(a, b, c, d).to_string(),
+            @modbus_lint.float64_from_words(m0, m1, m2, m3).to_string(),
           )
+        }
         _ => ()
       }
     } else if tokens.length() == 8 {
@@ -709,8 +734,10 @@ fn run_encode(
           println(
             "float64 [" +
             @modbus_lint.byte_order_name(order) +
+            " + " +
+            woName +
             "] = " +
-            @modbus_lint.float64_from_bytes(bs, order).to_string(),
+            @modbus_lint.float64_from_bytes(bs, order, wo).to_string(),
           )
         None => println("float64 bytes must be two-digit hex")
       }
@@ -846,6 +873,16 @@ fn join_lines(lines : Array[String]) -> String {
 }
 
 ///|
+/// Print `msg` and terminate with a non-zero status, so a CI build can block
+/// delivery. `abort` always traps; its own message is dropped on non-native
+/// backends, so we print the reason ourselves first. Generic in the return type
+/// so it can be used both as a statement and in expression position.
+fn[T] fail(msg : String) -> T {
+  println(msg)
+  @abort.abort(msg)
+}
+
+///|
 /// Parse, optionally sort-and-show, then lint and print the device.
 fn run_device(
   parsed : Result[@modbus_lint.Device, String],
@@ -855,10 +892,7 @@ fn run_device(
   want_stats : Bool,
 ) -> Unit {
   let dev = match parsed {
-    Err(e) => {
-      println("parse error: " + e)
-      return
-    }
+    Err(e) => fail("parse error: " + e)
     Ok(d) => d
   }
   if want_stats {
@@ -878,10 +912,18 @@ fn run_device(
     Json => @modbus_lint.render_json(issues)
     Markdown => @modbus_lint.render_markdown(issues)
     Summary => @modbus_lint.render_summary(dev, issues)
+    ByArea => @modbus_lint.render_by_area(dev)
     Csv => @modbus_lint.render_csv(issues)
     Html => @modbus_lint.render_html(issues)
   }
   println(out)
+  // Error-severity findings block delivery: exit non-zero so a CI build fails.
+  let errs = @modbus_lint.error_count(issues)
+  if errs > 0 {
+    fail(
+      "modbus_lint: " + errs.to_string() + " error(s) found; blocking delivery",
+    )
+  }
 }
 
 ///|

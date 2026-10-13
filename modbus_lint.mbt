@@ -162,19 +162,25 @@ fn parse_int(s : String) -> Result[Int, String] {
   if neg && s.length() == 1 {
     return Err("invalid number: " + s)
   }
-  let mut v = 0
+  // Accumulate in Int64 and reject anything that does not fit a 32-bit `Int`,
+  // so oversized input (e.g. 4295007297 = 2^32 + 40001) fails loudly instead
+  // of silently wrapping into a valid-looking address. The bound is checked
+  // after every digit, so `v` never grows past ~limit*10 before rejection.
+  let limit : Int64 = if neg { 2147483648L } else { 2147483647L }
+  let mut v : Int64 = 0L
   let zero = '0'.to_int()
   for i = start; i < s.length(); i = i + 1 {
     let c = s[i]
     if c < '0' || c > '9' {
       return Err("not a number: " + s)
     }
-    v = v * 10 + (c.to_int() - zero)
+    v = v * 10L + (c.to_int() - zero).to_int64()
+    if v > limit {
+      return Err("address out of range: " + s)
+    }
   }
-  if neg {
-    v = -v
-  }
-  Ok(v)
+  let out = if neg { -v } else { v }
+  Ok(out.to_int())
 }
 
 ///|
@@ -343,6 +349,11 @@ test "parse_int handles signs and rejects garbage" {
   assert_eq(parse_int("-7").unwrap(), -7)
   assert_eq(parse_int("") is Ok(_), false)
   assert_eq(parse_int("12x") is Ok(_), false)
+  // Values that would wrap a 32-bit Int are rejected, not silently truncated.
+  assert_eq(parse_int("4295007297") is Ok(_), false)
+  assert_eq(parse_int("4294967297") is Ok(_), false)
+  assert_eq(parse_int("2147483648") is Ok(_), false)
+  assert_eq(parse_int("-2147483649") is Ok(_), false)
 }
 
 ///|
