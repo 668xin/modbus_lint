@@ -62,7 +62,8 @@ pub fn byte_order_name(order : ByteOrder) -> String {
 /// Resolve a keyword ("big"/"little", case-insensitive) into a `ByteOrder`,
 /// defaulting to big-endian for anything unrecognised.
 pub fn byte_order_of(name : String) -> ByteOrder {
-  if name == "little" || name == "le" || name == "LittleEndian" {
+  let n = lowercase(name)
+  if n == "little" || n == "le" || n == "littleendian" {
     LittleEndian
   } else {
     BigEndian
@@ -73,7 +74,8 @@ pub fn byte_order_of(name : String) -> ByteOrder {
 /// Resolve a keyword ("hi-lo"/"lo-hi", case-insensitive) into a `WordOrder`,
 /// defaulting to native order (high word at the lower address).
 pub fn word_order_of(name : String) -> WordOrder {
-  if name == "lo-hi" || name == "lo" || name == "LowWordLowAddress" {
+  let n = lowercase(name)
+  if n == "lo-hi" || n == "lo" || n == "lowwordlowaddress" {
     LowWordLowAddress
   } else {
     HighWordLowAddress
@@ -170,6 +172,16 @@ pub fn int16_from_bytes(bytes : Array[Int], byteOrder : ByteOrder) -> Int {
 }
 
 ///|
+test "order keywords resolve case-insensitively" {
+  assert_eq(byte_order_name(byte_order_of("LITTLE")), "little-endian")
+  assert_eq(byte_order_name(byte_order_of("LittleEndian")), "little-endian")
+  assert_eq(byte_order_name(byte_order_of("Big")), "big-endian")
+  assert_eq(word_order_name(word_order_of("LO-HI")), "lo-hi")
+  assert_eq(word_order_name(word_order_of("LoWwOrDlOwAdDrEsS")), "lo-hi")
+  assert_eq(word_order_name(word_order_of("Hi-Lo")), "hi-lo")
+}
+
+///|
 test "int16 byte payloads round trip and respect byte order" {
   let be = int16_bytes(0x1234, BigEndian)
   let le = int16_bytes(0x1234, LittleEndian)
@@ -237,16 +249,16 @@ pub fn int32_fold_words(w0 : Int, w1 : Int, order : WordOrder) -> Int {
 }
 
 ///|
-/// Encode a 32-bit value into a Modbus byte payload ([hi..lo] per word) given
-/// both byte and word order. Returns 4 bytes in wire order, ints in 0..=255.
+/// Encode a 32-bit value into a Modbus byte payload given both byte and word
+/// order. Returns 4 bytes in wire order, ints in 0..=255.
 pub fn encode_int32_bytes(
   v : Int,
   byteOrder : ByteOrder,
   wordOrder : WordOrder,
 ) -> Array[Int] {
-  let (wLow, wHigh) = int32_words(v, wordOrder)
-  let (b0, b1) = uint16_to_bytes(wLow, byteOrder)
-  let (b2, b3) = uint16_to_bytes(wHigh, byteOrder)
+  let (wAtLowAddr, wAtHighAddr) = int32_words(v, wordOrder)
+  let (b0, b1) = uint16_to_bytes(wAtLowAddr, byteOrder)
+  let (b2, b3) = uint16_to_bytes(wAtHighAddr, byteOrder)
   [b0, b1, b2, b3]
 }
 
@@ -261,9 +273,9 @@ pub fn decode_int32_bytes(
   let b1 = bytes[1] & 0xFF
   let b2 = bytes[2] & 0xFF
   let b3 = bytes[3] & 0xFF
-  let wLow = bytes_to_uint16(b0, b1, byteOrder)
-  let wHigh = bytes_to_uint16(b2, b3, byteOrder)
-  int32_fold_words(wLow, wHigh, wordOrder)
+  let wAtLowAddr = bytes_to_uint16(b0, b1, byteOrder)
+  let wAtHighAddr = bytes_to_uint16(b2, b3, byteOrder)
+  int32_fold_words(wAtLowAddr, wAtHighAddr, wordOrder)
 }
 
 ///|

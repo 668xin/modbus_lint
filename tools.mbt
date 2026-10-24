@@ -24,7 +24,8 @@ pub fn sort_by_address(dev : Device) -> Device {
 
 ///|
 /// Returns a new `Device` with exact duplicate registers removed. Two registers
-/// are duplicates when every field matches.
+/// are duplicates when every data field matches (the `line` number is ignored,
+/// since the same row may legitimately appear on several lines).
 pub fn dedupe(dev : Device) -> Device {
   let out : Array[Register] = []
   for r in dev.registers {
@@ -170,12 +171,19 @@ pub fn count_by_access(dev : Device) -> Array[(String, Int)] {
 }
 
 ///|
-/// A one-shot human summary of the point-table shape (counts per area/type/access).
+/// A one-shot human summary of the point-table shape: counts per area, type and
+/// access mode.
 pub fn stats_summary(dev : Device) -> String {
   let out = StringBuilder()
   out.write_string("registers: " + dev.registers.length().to_string() + "\n")
   for (area, c) in count_by_area(dev) {
     out.write_string(area_name(area) + ": " + c.to_string() + "\n")
+  }
+  for (tn, c) in count_by_type(dev) {
+    out.write_string("type " + tn + ": " + c.to_string() + "\n")
+  }
+  for (an, c) in count_by_access(dev) {
+    out.write_string("access " + an + ": " + c.to_string() + "\n")
   }
   out.to_string()
 }
@@ -368,6 +376,78 @@ test "count_by_type tallies registers per type" {
 }
 
 ///|
+test "count_by_access tallies registers per access mode" {
+  let dev : Device = {
+    registers: [
+      {
+        name: "a",
+        address: 40001,
+        rtype: TInt16,
+        access: Read,
+        unit: "",
+        jsonb: "",
+        line: 1,
+      },
+      {
+        name: "b",
+        address: 40002,
+        rtype: TInt16,
+        access: Write,
+        unit: "",
+        jsonb: "",
+        line: 2,
+      },
+      {
+        name: "c",
+        address: 40003,
+        rtype: TInt16,
+        access: ReadWrite,
+        unit: "",
+        jsonb: "",
+        line: 3,
+      },
+    ],
+  }
+  let counts = count_by_access(dev)
+  assert_eq(counts.length(), 3)
+  assert_eq(counts[0].0, "R")
+  assert_eq(counts[0].1, 1)
+  assert_eq(counts[2].0, "RW")
+}
+
+///|
+test "stats_summary reports area, type and access counts" {
+  let dev : Device = {
+    registers: [
+      {
+        name: "a",
+        address: 40001,
+        rtype: TInt16,
+        access: Read,
+        unit: "",
+        jsonb: "",
+        line: 1,
+      },
+      {
+        name: "b",
+        address: 40003,
+        rtype: TInt16,
+        access: Write,
+        unit: "",
+        jsonb: "",
+        line: 2,
+      },
+    ],
+  }
+  let s = stats_summary(dev)
+  assert_eq(s.contains("registers: 2"), true)
+  assert_eq(s.contains("holding registers: 2"), true)
+  assert_eq(s.contains("type int16: 2"), true)
+  assert_eq(s.contains("access R: 1"), true)
+  assert_eq(s.contains("access W: 1"), true)
+}
+
+///|
 test "per_area_words sums word counts per area" {
   let dev : Device = {
     registers: [
@@ -424,8 +504,12 @@ fn occupied_word_map(dev : Device, area : Int) -> Array[Bool] {
 
 ///|
 /// The 0-based local word bounds `(lo, hi)` that `area` occupies
-/// (inclusive); `(-1, -1)` when the area has no register.
+/// (inclusive); `(-1, -1)` when the area id is not a real Modbus area or has no
+/// register.
 pub fn area_bounds(dev : Device, area : Int) -> (Int, Int) {
+  if area_base(area) == 0 {
+    return (-1, -1)
+  }
   let mut lo = -1
   let mut hi = -1
   for r in dev.registers {
@@ -462,8 +546,12 @@ pub fn first_free_address(dev : Device, area : Int) -> Int {
 }
 
 ///|
-/// How many 16-bit words in `area` are still unallocated.
+/// How many 16-bit words in `area` are still unallocated. Returns 0 for an
+/// unknown area id (no address can map into it).
 pub fn free_word_count(dev : Device, area : Int) -> Int {
+  if area_base(area) == 0 {
+    return 0
+  }
   let used = occupied_word_map(dev, area)
   let mut free = 0
   for u in used {
@@ -542,6 +630,11 @@ test "area_bounds / free_word_count / first_free_address describe an area" {
   assert_eq(first_free_address(dev, 4), 40003)
   // A coil area with no register reports "-1" bounds.
   assert_eq(area_bounds(dev, 0), (-1, -1))
+  // Unknown area ids have no capacity and no bounds.
+  assert_eq(area_bounds(dev, -1), (-1, -1))
+  assert_eq(area_bounds(dev, 2), (-1, -1))
+  assert_eq(free_word_count(dev, -1), 0)
+  assert_eq(free_word_count(dev, 2), 0)
 }
 
 ///|

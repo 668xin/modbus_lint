@@ -13,7 +13,8 @@ model points as JSON.
 
 One register per line; `#` starts a comment. The Modbus area is inferred from
 the address prefix (coils 1-9999, discrete inputs 10001-19999, input registers
-30001-39999, holding registers 40001-49999).
+30001-39999, holding registers 40001-49999). `unit` is optional; when it is
+omitted, a fifth field starting with `jsonb->` is read as the JSONB mapping.
 
 ```
 # name  address type     access unit  jsonb
@@ -41,6 +42,9 @@ custom address-gap threshold) reports `Error`/`Warning` findings:
 9. Multi-word type used in a bit-addressed area (coil / DI).
 10. Write access declared on an input-only area (DI / IR).
 11. Names differing only by letter case.
+12. JSONB path nested 8 or more levels deep.
+13. Names that collide with reserved protocol keys (`modbus`, `status`, `error`, `alarm`, `fault`).
+14. 32-bit types starting at an odd word offset inside their area.
 
 ## Usage
 
@@ -74,13 +78,23 @@ Use `--help` for the full option list; `--format` accepts
 threshold, `--show` prints the point table sorted by address first, and
 `--word-order hi-lo|lo-hi` picks the word order for 32/64-bit values.
 
+Value encoding is available both as a library (`float32_words`, `float64_bytes`,
+`int32_words`, ...) and from the CLI:
+
+```bash
+moon run cmd/main -- --encode float32 1.5
+moon run cmd/main -- --decode float64 3ff8 0000 0000 0000
+```
+
 ## Layout
 
 - `modbus_lint.mbt` — data model and pure helpers (`pad`, `area_of`, ...)
 - `parser.mbt` — text to `Device`
 - `validator.mbt` — lint rules
-- `reporter.mbt` — text / JSON / Markdown / by-area / summary reports
+- `reporter.mbt` — text / JSON / Markdown / by-area / summary / CSV / HTML reports
 - `jsonio.mbt` — Device & Issue <-> JSON conversion
 - `jsonb.mbt` — `jsonb->` dotted-path parsing and validation
 - `tools.mbt` — sorting, dedupe, filtering, lookup, stats
+- `stats.mbt` — per-area utilisation and gap statistics
+- `encoding.mbt` — IEEE-754 / integer value encoding for drives
 - `cmd/main/main.mbt` — CLI entry point

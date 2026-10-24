@@ -72,10 +72,8 @@ pub fn lint_with_gap(dev : Device, threshold : Int) -> Array[Issue] {
         ),
       )
     }
-    for j = 0; j < regs.length(); j = j + 1 {
-      if j == i {
-        continue
-      }
+    // Report each overlapping pair once (a = earlier register, b = later one).
+    for j = i + 1; j < regs.length(); j = j + 1 {
       let b = regs[j]
       if area_of(b.address) != area {
         continue
@@ -422,7 +420,7 @@ test "lint flags an overlap between a float32 and an int16" {
     jsonb: "",
     line: 2,
   }
-  assert_eq(lint({ registers: [r1, r2], }).length() > 0, true)
+  assert_eq(lint({ registers: [r1, r2], }).length(), 1)
 }
 
 ///|

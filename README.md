@@ -63,6 +63,8 @@
 moon run cmd/main -- --demo
 ```
 
+> 内置演示点表故意包含一处地址重叠，用于展示 Error 级问题如何阻断交付，因此该命令以非零状态退出；想看到通过效果可运行 `moon run cmd/main -- --format summary "$(cat examples/point_table_ok.txt)"`。
+
 ### 2. 直接 lint 一行点表
 
 ```bash
@@ -131,8 +133,8 @@ $ moon run cmd/main -- --format json "motor 40001 float32 R Hz jsonb->motor_freq
 
 ```
 modbus_lint
-├─ parse.mbt / parser.mbt      解析器：点表文本 -> 结构化模型
 ├─ modbus_lint.mbt             核心数据模型（Device/Register/Issue）
+├─ parser.mbt                  解析器：点表文本 -> 结构化模型
 ├─ validator.mbt               14 条静态校验规则
 ├─ reporter.mbt                7 种报告输出
 ├─ jsonio.mbt                  JSON 双向 I/O
@@ -148,7 +150,7 @@ modbus_lint
 
 ## 持续集成（CI）
 
-仓库内配置了 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)），在 `push` 到 `main`/`master` 或 `pull_request` 时自动执行 **moon check（检查）→ moon test（测试）→ moon build cmd/main（构建）** 三件套，保证 116 个测试在干净环境每次提交均可复现通过。
+仓库内配置了 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)），在 `push` 到 `main`/`master` 或 `pull_request` 时自动执行 **moon check（检查）→ moon test（测试）→ moon build cmd/main（构建）** 三件套，保证 136 个测试在干净环境每次提交均可复现通过。
 
 ```yaml
 jobs:
@@ -164,7 +166,7 @@ jobs:
 
 ## 测试与质量保证
 
-- **116 个测试全通过**（`moon test --deny-warn`），覆盖：数据模型、解析器、全部 14 条校验规则（正/反向）、JSON 往返、工具与统计、各报告输出、值编码 round-trip。
+- **136 个测试全通过**（`moon test --deny-warn`），覆盖：数据模型、解析器、全部 14 条校验规则（正/反向）、JSON 往返、工具与统计、各报告输出、值编码 round-trip。
 - `moon check --deny-warn` **0 警告**。
 - 有效源码约 4000 行（已排除空行与注释），所有功能真实可用、均有测试背书，而非凑行数。
 
@@ -174,10 +176,10 @@ moon check --deny-warn && moon test --deny-warn
 
 ## 发布到 mooncakes.io
 
-本项目已按 MoonBit 模块规范配置模块元数据（`moon.mod`：`name = "668xin/modbus_lint"`、`readme = "README.mbt.md"`、`license = "Apache-2.0"`、`keywords`/`description`），并在 `README.mbt.md` 提供面向包使用者的说明。已发布到 mooncakes.io（`668xin/modbus_lint@0.1.0`）。
+本项目已按 MoonBit 模块规范配置模块元数据（`moon.mod`：`name = "668xin/modbus_lint"`、`readme = "README.mbt.md"`、`license = "Apache-2.0"`、`keywords`/`description`），并在 `README.mbt.md` 提供面向包使用者的说明。已发布到 mooncakes.io（`668xin/modbus_lint@0.1.2`）。
 
 ```bash
-moon pub          # 或 moon publish，按 MoonBit 工具链发布命令为准
+moon publish
 ```
 
 > 若服务器端需要仓库认证与版本号，请参照当前 MoonBit 官方 `moon publish` 说明配置；`version`、`license`、`readme` 字段均已就绪，可直接发布。

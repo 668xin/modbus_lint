@@ -69,7 +69,6 @@ fn area_usage(dev : Device, area : Int) -> AreaStats {
 ///|
 /// Build a full statistics snapshot for a `Device`.
 pub fn compute_stats(dev : Device) -> DeviceStats {
-  let _all : Array[Register] = dev.registers
   let mut total_words = 0
   let mut bit_registers = 0
   let mut jsonb_mapped = 0
@@ -218,10 +217,12 @@ pub fn stats_text(dev : Device) -> String {
       a.registers.to_string() +
       " reg, " +
       a.words.to_string() +
-      "/" +
+      " words used, " +
       a.free_words.to_string() +
-      " words free (" +
+      " free (" +
       (a.utilization_permille / 10).to_string() +
+      "." +
+      (a.utilization_permille % 10).to_string() +
       "%)\n",
     )
   }
@@ -367,6 +368,7 @@ test "stats_text includes the summary lines" {
   assert_eq(t.contains("total registers: 0"), true)
   assert_eq(t.contains("total words: 0"), true)
   assert_eq(t.contains("coils: 0 reg"), true)
+  assert_eq(t.contains("(0.0%)"), true)
 }
 
 ///|

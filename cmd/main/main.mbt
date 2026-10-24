@@ -48,6 +48,7 @@ fn main {
   let mut fmt = Text
   let mut gap_opt : Int? = None
   let mut json_in = ""
+  let mut json_in_set = false
   let mut show = false
   let mut use_demo = false
   let mut want_stats = false
@@ -67,15 +68,35 @@ fn main {
       fmt = Json
     } else if a == "--format" {
       if i + 1 < args.length() {
-        fmt = parse_format(args[i + 1])
+        match parse_format(args[i + 1]) {
+          Some(f) => fmt = f
+          None => {
+            println(
+              "unknown --format: " +
+              args[i + 1] +
+              " (text|json|markdown|summary|by_area|csv|html)",
+            )
+            return
+          }
+        }
         i = i + 1
       } else {
-        println("--format requires an argument (text|json|markdown|summary)")
+        println(
+          "--format requires an argument (text|json|markdown|summary|by_area|csv|html)",
+        )
         return
       }
     } else if a == "--gap" {
       if i + 1 < args.length() {
-        gap_opt = parse_int(args[i + 1])
+        match parse_int(args[i + 1]) {
+          Some(n) => gap_opt = Some(n)
+          None => {
+            println(
+              "--gap requires a non-negative integer, got: " + args[i + 1],
+            )
+            return
+          }
+        }
         i = i + 1
       } else {
         println("--gap requires an integer argument")
@@ -84,6 +105,7 @@ fn main {
     } else if a == "--json-in" {
       if i + 1 < args.length() {
         json_in = args[i + 1]
+        json_in_set = true
         i = i + 1
       } else {
         println("--json-in requires a JSON document as its argument")
@@ -116,6 +138,10 @@ fn main {
       }
     } else if a == "--order" {
       if i + 1 < args.length() {
+        if !valid_byte_order(args[i + 1]) {
+          println("--order requires big or little, got: " + args[i + 1])
+          return
+        }
         byte_order = args[i + 1]
         i = i + 1
       } else {
@@ -124,6 +150,10 @@ fn main {
       }
     } else if a == "--word-order" {
       if i + 1 < args.length() {
+        if !valid_word_order(args[i + 1]) {
+          println("--word-order requires hi-lo or lo-hi, got: " + args[i + 1])
+          return
+        }
         word_order = args[i + 1]
         i = i + 1
       } else {
@@ -155,7 +185,7 @@ fn main {
     )
     return
   }
-  if json_in != "" {
+  if json_in_set {
     run_device(
       @modbus_lint.parse_device_json(json_in),
       fmt,
@@ -209,7 +239,7 @@ fn print_usage() -> Unit {
     "  --encode T V   将数值 V（类型 T=int16|uint16|int32|uint32|float32|float64）编码为寄存器字/字节",
   )
   println(
-    "  --decode T W   反解数值：4 位十六制字，或 2 位线上字节",
+    "  --decode T W   反解数值：4 位十六进制字，或 2 位十六进制线上字节",
   )
   println(
     "  --order BO     *字节视图*字节序: big | little（默认 big）",
@@ -224,27 +254,70 @@ fn print_usage() -> Unit {
 }
 
 ///|
-/// Parse the `--format` argument into an `OutputFormat`.
-fn parse_format(s : String) -> OutputFormat {
-  if s == "json" {
-    Json
+/// Parse the `--format` argument into an `OutputFormat`, or `None` when the
+/// value is not one of the documented formats.
+fn parse_format(s : String) -> OutputFormat? {
+  if s == "text" {
+    Some(Text)
+  } else if s == "json" {
+    Some(Json)
   } else if s == "markdown" {
-    Markdown
+    Some(Markdown)
   } else if s == "summary" {
-    Summary
+    Some(Summary)
   } else if s == "by_area" || s == "by-area" {
-    ByArea
+    Some(ByArea)
   } else if s == "csv" {
-    Csv
+    Some(Csv)
   } else if s == "html" {
-    Html
+    Some(Html)
   } else {
-    Text
+    None
   }
 }
 
 ///|
+/// ASCII lower-case copy, used for case-insensitive option validation.
+fn ascii_lower(s : String) -> String {
+  let out = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s[i].to_int().unsafe_to_char()
+    if c >= 'A' && c <= 'Z' {
+      out.write_char((c.to_int() + 32).unsafe_to_char())
+    } else {
+      out.write_char(c)
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// True when `s` names a byte order this CLI understands.
+fn valid_byte_order(s : String) -> Bool {
+  let n = ascii_lower(s)
+  n == "big" ||
+  n == "be" ||
+  n == "bigendian" ||
+  n == "little" ||
+  n == "le" ||
+  n == "littleendian"
+}
+
+///|
+/// True when `s` names a word order this CLI understands.
+fn valid_word_order(s : String) -> Bool {
+  let n = ascii_lower(s)
+  n == "hi-lo" ||
+  n == "lo-hi" ||
+  n == "hi" ||
+  n == "lo" ||
+  n == "highwordlowaddress" ||
+  n == "lowwordlowaddress"
+}
+
+///|
 /// Parse a non-negative integer argument, returning `None` on bad input.
+/// The upper bound keeps the threshold far below `Int` overflow.
 fn parse_int(s : String) -> Int? {
   if s.length() == 0 {
     return None
@@ -256,8 +329,38 @@ fn parse_int(s : String) -> Int? {
       return None
     }
     n = n * 10 + (c.to_int() - '0'.to_int())
+    if n > 1000000 {
+      return None
+    }
   }
   Some(n)
+}
+
+///|
+test "parse_format recognizes every documented format" {
+  for name in ["text", "json", "markdown", "summary", "by_area", "csv", "html"] {
+    assert_eq(parse_format(name) is Some(_), true)
+  }
+  assert_eq(parse_format("by-area") is Some(_), true)
+  assert_eq(parse_format("bogus") is None, true)
+}
+
+///|
+test "order keyword validation is case-insensitive" {
+  assert_eq(valid_byte_order("LITTLE"), true)
+  assert_eq(valid_byte_order("LittleEndian"), true)
+  assert_eq(valid_byte_order("bogus"), false)
+  assert_eq(valid_word_order("LO-HI"), true)
+  assert_eq(valid_word_order("LowWordLowAddress"), true)
+  assert_eq(valid_word_order("bogus"), false)
+}
+
+///|
+test "parse_int enforces digits and an upper bound" {
+  assert_eq(parse_int("0").unwrap(), 0)
+  assert_eq(parse_int("16").unwrap(), 16)
+  assert_eq(parse_int("abc") is None, true)
+  assert_eq(parse_int("1000001") is None, true)
 }
 
 ///|
@@ -660,7 +763,9 @@ fn run_encode(
           }
         } else {
           println(
-            "unknown type: " + ty + " (expected float32|float64|int32|uint32)",
+            "unknown type: " +
+            ty +
+            " (expected int16|uint16|int32|uint32|float32|float64)",
           )
         }
     }
@@ -689,7 +794,7 @@ fn run_encode(
             @modbus_lint.float32_from_words(mh, ml).to_string(),
           )
         }
-        _ => ()
+        _ => println("float32 words must be four-digit hex")
       }
     } else if tokens.length() == 4 {
       match parse_hex_bytes(tokens) {
@@ -726,7 +831,7 @@ fn run_encode(
             @modbus_lint.float64_from_words(m0, m1, m2, m3).to_string(),
           )
         }
-        _ => ()
+        _ => println("float64 words must be four-digit hex")
       }
     } else if tokens.length() == 8 {
       match parse_hex_bytes(tokens) {
@@ -768,7 +873,7 @@ fn run_encode(
             )
           }
         }
-        _ => ()
+        _ => println(ty + " words must be four-digit hex")
       }
       return
     }
@@ -854,7 +959,11 @@ fn run_encode(
     }
     return
   }
-  println("unknown type: " + ty + " (expected float32|float64|int32|uint32)")
+  println(
+    "unknown type: " +
+    ty +
+    " (expected int16|uint16|int32|uint32|float32|float64)",
+  )
 }
 
 ///|
@@ -927,20 +1036,41 @@ fn run_device(
 }
 
 ///|
+/// Right-pad `s` to `width` columns so table columns line up.
+fn pad_to(s : String, width : Int) -> String {
+  let mut out = s
+  while out.length() < width {
+    out = out + " "
+  }
+  out
+}
+
+///|
 /// Print a point table, sorted by address, as a small aligned text table.
 fn print_table(dev : @modbus_lint.Device) -> Unit {
-  println("name          address type   access unit jsonb")
+  println(
+    pad_to("name", 14) +
+    " " +
+    pad_to("address", 7) +
+    " " +
+    pad_to("type", 8) +
+    " " +
+    pad_to("access", 6) +
+    " " +
+    pad_to("unit", 10) +
+    " jsonb",
+  )
   for r in dev.registers {
     println(
-      @modbus_lint.pad(r.name) +
+      pad_to(r.name, 14) +
       " " +
       @modbus_lint.pad_num(r.address) +
       " " +
-      @modbus_lint.pad(@modbus_lint.type_name(r.rtype)) +
+      pad_to(@modbus_lint.type_name(r.rtype), 8) +
       " " +
-      @modbus_lint.pad(@modbus_lint.access_name(r.access)) +
+      pad_to(@modbus_lint.access_name(r.access), 6) +
       " " +
-      r.unit +
+      pad_to(r.unit, 10) +
       " " +
       r.jsonb,
     )
